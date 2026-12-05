@@ -1,0 +1,25 @@
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Vite
+node_modules/
+dist/
+*.local
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
+EOF

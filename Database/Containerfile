@@ -1,0 +1,12 @@
+FROM alpine:3.21
+
+LABEL version="1.0"
+
+RUN mkdir -p /data/db /etc/mongo
+
+COPY mongod.conf /etc/mongod.conf
+
+EXPOSE 27017
+
+# CMD ["mongod", "--config", "/etc/mongod.conf"]
+CMD ["sh", "-c", "echo 'Database config ready; using MongoDB Atlas for live data.' && sleep infinity"]

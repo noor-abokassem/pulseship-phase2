@@ -1,0 +1,56 @@
+services:
+  database:
+    image: docker.io/nooreldien/pulseship-database:v1.0
+    container_name: pulseship-database
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: PulseShip
+    volumes:
+      - pulseship-db-data:/data/db
+    networks:
+      - pulseship-net
+
+  backend:
+    image: docker.io/nooreldien/pulseship-backend:v1.0
+    container_name: pulseship-backend
+    restart: unless-stopped
+    depends_on:
+      - database
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - pulseship-app-data:/opt/app/data
+    networks:
+      - pulseship-net
+
+  frontend:
+    image: docker.io/nooreldien/pulseship-frontend:v1.0
+    container_name: pulseship-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+    environment:
+      APP_ENV: production
+      DNS_RESOLVER: 10.89.1.1
+    networks:
+      - pulseship-net
+
+networks:
+  pulseship-net:
+    driver: bridge
+
+volumes:
+  pulseship-db-data:
+  pulseship-app-data:
+
+secrets:
+  pulseship_mongodb_uri:
+    external: true
+  pulseship_session_secret:
+    external: true

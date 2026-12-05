@@ -1,0 +1,60 @@
+#FROM python:3.12-slim
+
+#LABEL version="1.0"
+
+#to prevent generating .pyc files (compiled bytecode caches)
+##ENV PYTHONDONTWRITEBYTECODE=1
+
+# to print logs for monitoring container logs
+##ENV PYTHONUNBUFFERED=1
+
+#WORKDIR /opt/app
+
+# copy the requirements first, to cache the dependency layer whenever a change in .py files happens
+##COPY --chown=nobody:nogroup requirements.txt .
+
+#RUN pip install --no-cache-dir -r requirements.txt
+
+#COPY --chown=nobody:nogroup . .
+
+#EXPOSE 8000
+
+#USER nobody
+
+#CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+##########################
+
+
+
+
+
+# Stage 1: Install dependencies
+FROM python:3.12-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /build
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Stage 2: Runtime image
+FROM python:3.12-slim
+
+LABEL version="1.0"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /opt/app
+
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+COPY --chown=nobody:nogroup . .
+
+EXPOSE 8000
+
+USER nobody
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
