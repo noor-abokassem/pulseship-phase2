@@ -1,11 +1,11 @@
 # PulseShip — Containerized Full-Stack Package Tracking Platform (Phase 2 & Phase 3)
 
-PulseShip is a three-tier package tracking web application backed by **MongoDB Atlas**, orchestrated locally with **Podman** and **Podman Compose** in **Phase 2**, and deployed to **Red Hat OpenShift** with **Source-to-Image (S2I)**, **Tekton Pipelines**, and **OpenClaw** in-cluster operations in **Phase 3**.
+PulseShip is a three-tier package tracking web application backed by **MongoDB Atlas**, orchestrated locally with **Podman** and **Podman Compose** in **Phase 2**, and deployed to **Red Hat OpenShift** with **Source-to-Image (S2I)**, **Tekton Pipelines & Triggers**, and **OpenClaw** in-cluster operations in **Phase 3**.
 
 ### Project Phases Overview
 
 - **Phase 2 — Local Containerization & Orchestration (Podman & Podman Compose):** Packages the React/Vite frontend, FastAPI backend, and database configuration container with `Containerfile` builds, named volumes, Podman secrets, manual CLI commands, and `compose.yaml` for local development and testing.
-- **Phase 3 — Cloud-Native OpenShift Deployment & CI/CD (Red Hat Developer Sandbox):** Deploys the application to Red Hat OpenShift using S2I and non-root `Containerfile` builds (`GID 0` on port `8080`), `ConfigMap`/`Secret` injection, HTTP liveness and readiness probes, a public HTTPS `Route`, sanitized `openshift/` manifests, and an automated Tekton `Pipeline`.
+- **Phase 3 — Cloud-Native OpenShift Deployment & CI/CD (Red Hat Developer Sandbox):** Deploys the application to Red Hat OpenShift using S2I and non-root `Containerfile` builds (`GID 0` on port `8080`), `ConfigMap`/`Secret` injection, HTTP liveness and readiness probes, a public HTTPS `Route`, sanitized `openshift/` manifests, and path-filtered **Tekton Pipelines & Triggers** for automated Git-push deployments.
 
 ## 1. Architecture & Container Images
 
@@ -22,7 +22,7 @@ PulseShip/
 ├── backend/                  # FastAPI application, Containerfile, .containerignore, requirements.txt
 ├── frontend/                 # React/Vite SPA, multi-stage Containerfile (port 8080), nginx.conf.template, .containerignore
 ├── Database/                 # Database Containerfile, mongod.conf, .containerignore
-├── openshift/                # Phase 3: Sanitized OpenShift manifests (Deployments, Services, Route, Probes, Tekton Pipeline)
+├── openshift/                # Phase 3: Sanitized OpenShift manifests (Deployments, Services, Route, Tekton Pipeline & Triggers)
 ├── compose.yaml              # Approach 2: Multi-container Podman Compose orchestration
 ├── run_manual.sh             # Approach 1: Placeholder script for standalone Podman execution (to be populated)
 ├── .gitignore                # Excludes .env, virtualenvs, node_modules, dist, and OS artifacts
@@ -188,7 +188,7 @@ Use any of the following seeded test accounts to explore role-based workflows in
 
 ## 8. Phase 3 — Red Hat OpenShift Deployment & Tekton CI/CD
 
-Phase 3 takes PulseShip from local Podman containers to a cloud-native deployment on **Red Hat OpenShift (Developer Sandbox)** with automated builds, health probes, and public HTTPS routing.
+Phase 3 takes PulseShip from local Podman containers to a cloud-native deployment on **Red Hat OpenShift (Developer Sandbox)** with automated builds, health probes, public HTTPS routing, and webhook-driven CI/CD triggers.
 
 ### Live Route & Sanitized Manifests (`openshift/`)
 
@@ -197,11 +197,12 @@ Phase 3 takes PulseShip from local Podman containers to a cloud-native deploymen
 - **`openshift/backend.yaml`:** FastAPI `Deployment` and `Service` on port `8000` (Python S2I image, Uvicorn startup, and `/health/live` readiness and liveness probes).
 - **`openshift/frontend.yaml`:** Non-root Nginx `Deployment` (`GID 0` on port `8080` with `/` probes), `Service` (`80 -> 8080`), and edge-terminated HTTPS `Route`.
 - **`openshift/pipeline.yaml`:** Parameterized Tekton `Pipeline` (`pulseship-deploy-pipeline`) that triggers `oc start-build`, waits for `oc rollout status`, and checks service health.
+- **`openshift/triggers.yaml`:** Tekton `EventListener`, `TriggerBinding`, and `TriggerTemplate`s with GitHub HMAC signature validation and CEL path filters (`frontend/` vs. `backend/`) for automatic deployments on push to `main`.
 
-### Deploying & Running the Pipeline (`oc` CLI)
+### Deploying & Configuring Auto-Triggers (`oc` CLI)
 
 ```bash
-# 1. Create ConfigMap and Secret with your real values (do not commit real secrets)
+# 1. Create ConfigMap, App Secret, and GitHub Webhook Secret (do not commit real secrets)
 oc create configmap pulseship-config \
   --from-literal=MONGODB_DATABASE=PulseShip \
   --from-literal=SESSION_HTTPS_ONLY=false \
@@ -212,12 +213,21 @@ oc create secret generic pulseship-secrets \
   --from-literal=MONGODB_URI="<YOUR_MONGODB_ATLAS_URI>" \
   --from-literal=SESSION_SECRET="<YOUR_SESSION_SECRET>"
 
-# 2. Apply OpenShift manifests and Tekton Pipeline
+oc create secret generic pulseship-github-webhook-secret \
+  --from-literal=secretToken="<YOUR_GITHUB_WEBHOOK_SECRET>"
+
+# 2. Apply OpenShift manifests, Tekton Pipeline, and Tekton Triggers
 oc apply -f openshift/backend.yaml
 oc apply -f openshift/frontend.yaml
 oc apply -f openshift/pipeline.yaml
+oc apply -f openshift/triggers.yaml
 
-# 3. Trigger a PipelineRun (example for backend)
+# 3. Expose the EventListener publicly for GitHub Webhooks
+oc create route edge pulseship-github-webhook \
+  --service=el-pulseship-github-listener \
+  --port=8080
+
+# 4. Trigger a manual PipelineRun anytime (or push changes to backend/ or frontend/ on main)
 oc create -f - <<'EOF'
 apiVersion: tekton.dev/v1
 kind: PipelineRun
@@ -236,5 +246,6 @@ EOF
 
 ### Key OpenShift & Operations Notes
 
+- **Path-Filtered Auto-Deployments:** GitHub push events to `main` are validated via `pulseship-github-webhook-secret` and filtered with CEL expressions so commits modifying `frontend/` redeploy `frontend`, commits modifying `backend/` redeploy `backend`, and docs-only updates do not trigger redundant builds.
 - **Non-Root Nginx Alignment:** `frontend/Containerfile` and `frontend/nginx.conf.template` run on port `8080` with `GID 0` permissions and `/tmp/nginx.pid` so OpenShift's restricted non-root UID runs without privilege escalation.
 - **In-Cluster AI Assistance:** **OpenClaw** in the Developer Sandbox assisted with inspecting Pod logs, verifying Route/port alignment, and validating manifests.
