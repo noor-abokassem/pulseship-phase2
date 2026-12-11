@@ -1,0 +1,116 @@
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerBinding
+metadata:
+  name: pulseship-push-binding
+spec:
+  params:
+    - name: git-revision
+      value: $(body.after)
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: pulseship-backend-template
+spec:
+  params:
+    - name: git-revision
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: pulseship-backend-auto-
+        labels:
+          app.kubernetes.io/part-of: pulseship
+          pulseship/git-revision: $(tt.params.git-revision)
+      spec:
+        pipelineRef:
+          name: pulseship-deploy-pipeline
+        params:
+          - name: component
+            value: backend
+          - name: health-url
+            value: http://backend:8000/health/live
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: pulseship-frontend-template
+spec:
+  params:
+    - name: git-revision
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: pulseship-frontend-auto-
+        labels:
+          app.kubernetes.io/part-of: pulseship
+          pulseship/git-revision: $(tt.params.git-revision)
+      spec:
+        pipelineRef:
+          name: pulseship-deploy-pipeline
+        params:
+          - name: component
+            value: frontend
+          - name: health-url
+            value: http://frontend/
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: EventListener
+metadata:
+  name: pulseship-github-listener
+spec:
+  serviceAccountName: pipeline
+  triggers:
+    - name: frontend-containerfile-trigger
+      interceptors:
+        - ref:
+            name: github
+          params:
+            - name: secretRef
+              value:
+                secretName: pulseship-github-webhook-secret
+                secretKey: secretToken
+            - name: eventTypes
+              value: ["push"]
+        - ref:
+            name: cel
+          params:
+            - name: filter
+              value: >
+                body.ref == 'refs/heads/main' &&
+                !body.deleted &&
+                body.commits.exists(c,
+                  c.modified.exists(f, f == 'frontend/Containerfile' || f.startsWith('frontend/')) ||
+                  c.added.exists(f, f == 'frontend/Containerfile' || f.startsWith('frontend/'))
+                )
+      bindings:
+        - ref: pulseship-push-binding
+      template:
+        ref: pulseship-frontend-template
+    - name: backend-code-trigger
+      interceptors:
+        - ref:
+            name: github
+          params:
+            - name: secretRef
+              value:
+                secretName: pulseship-github-webhook-secret
+                secretKey: secretToken
+            - name: eventTypes
+              value: ["push"]
+        - ref:
+            name: cel
+          params:
+            - name: filter
+              value: >
+                body.ref == 'refs/heads/main' &&
+                !body.deleted &&
+                body.commits.exists(c,
+                  c.modified.exists(f, f.startsWith('backend/')) ||
+                  c.added.exists(f, f.startsWith('backend/'))
+                )
+      bindings:
+        - ref: pulseship-push-binding
+      template:
+        ref: pulseship-backend-template
