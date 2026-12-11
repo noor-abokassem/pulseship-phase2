@@ -1,12 +1,17 @@
-# PulseShip — Containerized Full-Stack Package Tracking Platform (Phase 2)
+# PulseShip — Containerized Full-Stack Package Tracking Platform (Phase 2 & Phase 3)
 
-PulseShip is a three-tier package tracking web application containerized and orchestrated using **Podman** and **Podman Compose**, backed by **MongoDB Atlas**.
+PulseShip is a three-tier package tracking web application backed by **MongoDB Atlas**, orchestrated locally with **Podman** and **Podman Compose** in **Phase 2**, and deployed to **Red Hat OpenShift** with **Source-to-Image (S2I)**, **Tekton Pipelines**, and **OpenClaw** in-cluster operations in **Phase 3**.
+
+### Project Phases Overview
+
+- **Phase 2 — Local Containerization & Orchestration (Podman & Podman Compose):** Packages the React/Vite frontend, FastAPI backend, and database configuration container with `Containerfile` builds, named volumes, Podman secrets, manual CLI commands, and `compose.yaml` for local development and testing.
+- **Phase 3 — Cloud-Native OpenShift Deployment & CI/CD (Red Hat Developer Sandbox):** Deploys the application to Red Hat OpenShift using S2I and non-root `Containerfile` builds (`GID 0` on port `8080`), `ConfigMap`/`Secret` injection, HTTP liveness and readiness probes, a public HTTPS `Route`, sanitized `openshift/` manifests, and an automated Tekton `Pipeline`.
 
 ## 1. Architecture & Container Images
 
 | Service | Technology | Published Image (`Docker Hub`) | Port Mapping | Role | 
 | :--- | :--- | :--- | :--- | :--- | 
-| **Frontend** | React, Vite, Nginx (`nginx:alpine`) | `docker.io/nooreldien/pulseship-frontend:v1.0` | `3000:80` | Serves the React SPA and reverse-proxies `/api/` traffic to `backend:8000` with dynamic Podman DNS resolution. | 
+| **Frontend** | React, Vite, Nginx (`nginx:alpine`) | `docker.io/nooreldien/pulseship-frontend:v1.0` | `3000:8080` | Serves the React SPA and reverse-proxies `/api/` traffic to `backend:8000` (listens on `8080` as non-root). | 
 | **Backend** | Python 3.12 (`python:3.12-slim`), FastAPI, Uvicorn, PyMongo | `docker.io/nooreldien/pulseship-backend:v1.0` | `8000:8000` | REST API, authentication & sessions, origin middleware validation, health checks, and MongoDB Atlas integration. | 
 | **Database** | Alpine Linux (`alpine:3.21`) + MongoDB config | `docker.io/nooreldien/pulseship-database:v1.0` | `27017:27017` | Lightweight database configuration and persistent volume companion container (`mongod.conf` + `/data/db` mount) while MongoDB Atlas hosts live data. | 
 
@@ -15,8 +20,9 @@ PulseShip is a three-tier package tracking web application containerized and orc
 ```text
 PulseShip/
 ├── backend/                  # FastAPI application, Containerfile, .containerignore, requirements.txt
-├── frontend/                 # React/Vite SPA, multi-stage Containerfile, nginx.conf.template, .containerignore
+├── frontend/                 # React/Vite SPA, multi-stage Containerfile (port 8080), nginx.conf.template, .containerignore
 ├── Database/                 # Database Containerfile, mongod.conf, .containerignore
+├── openshift/                # Phase 3: Sanitized OpenShift manifests (Deployments, Services, Route, Probes, Tekton Pipeline)
 ├── compose.yaml              # Approach 2: Multi-container Podman Compose orchestration
 ├── run_manual.sh             # Approach 1: Placeholder script for standalone Podman execution (to be populated)
 ├── .gitignore                # Excludes .env, virtualenvs, node_modules, dist, and OS artifacts
@@ -25,9 +31,10 @@ PulseShip/
 
 ## 2. Prerequisites
 
-* **Podman** (`podman --version`) and **Podman Compose** (`podman compose version`)
-* A **MongoDB Atlas** cluster connection string (`MONGODB_URI`)
-* **Git** (for cloning or pushing updates to GitHub)
+- **Podman** (`podman --version`) and **Podman Compose** (`podman compose version`)
+- **OpenShift CLI** (`oc version`) and a **Red Hat Developer Sandbox** project (for Phase 3)
+- A **MongoDB Atlas** cluster connection string (`MONGODB_URI`)
+- **Git** (for cloning or pushing updates to GitHub)
 
 ## 3. Environment & Secrets Configuration
 
@@ -45,12 +52,12 @@ API_ORIGIN=http://localhost:8000
 
 ### Podman Secrets & Named Volumes
 
-* **Podman Secrets** (for standalone Podman runs):
-  * `pulseship_mongodb_uri` — stores `MONGODB_URI`
-  * `pulseship_session_secret` — stores `SESSION_SECRET`
-* **Named Podman Volumes** (used across container deployments):
-  * `pulseship-db-data` — mounted at `/data/db` on `database`
-  * `pulseship-app-data` — mounted at `/opt/app/data` on `backend`
+- **Podman Secrets** (for standalone Podman runs):
+  - `pulseship_mongodb_uri` — stores `MONGODB_URI`
+  - `pulseship_session_secret` — stores `SESSION_SECRET`
+- **Named Podman Volumes** (used across container deployments):
+  - `pulseship-db-data` — mounted at `/data/db` on `database`
+  - `pulseship-app-data` — mounted at `/opt/app/data` on `backend`
 
 ## 4. Building & Pushing Images to Docker Hub
 
@@ -136,7 +143,7 @@ podman run -d \
 podman run -d \
   --name pulseship-frontend-manual \
   --network pulseship-manual-net \
-  -p 3000:80 \
+  -p 3000:8080 \
   -e APP_ENV=production \
   docker.io/nooreldien/pulseship-frontend:v1.0
 ```
@@ -148,21 +155,86 @@ podman rm -f pulseship-frontend-manual pulseship-backend-manual pulseship-db-man
 podman network rm pulseship-manual-net
 ```
 
-## 7. Verification & Health Checks
+## 7. Verification, Demo Accounts & Health Checks
 
-Once the stack is running:
+Once the stack is running (locally at <http://localhost:3000> or on OpenShift):
 
-* **Frontend Web Application:** <http://localhost:3000>
-* **Backend Liveness Endpoint:**
+### Demo Test Accounts
+
+Use any of the following seeded test accounts to explore role-based workflows in the UI:
+
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| **Admin** | `noor.admin@pulseship.com` | `nooradmin` |
+| **Courier** | `noor.courier@pulseship.com` | `noorcourier` |
+| **User** | `noor.user@pulseship.com` | `nooruser` |
+
+### Health Endpoints & Volume Inspection
+
+- **Frontend Web Application:** <http://localhost:3000>
+- **Backend Liveness Endpoint:**
   ```bash
   curl -i http://localhost:8000/health/live
   ```
-* **Backend Readiness Endpoint (MongoDB Atlas Connectivity):**
+- **Backend Readiness Endpoint (MongoDB Atlas Connectivity):**
   ```bash
   curl -i http://localhost:8000/health/ready
   ```
-* **Inspect Persistent Volumes & Secrets:**
+- **Inspect Persistent Volumes & Secrets:**
   ```bash
   podman volume ls
   podman secret ls
   ```
+
+## 8. Phase 3 — Red Hat OpenShift Deployment & Tekton CI/CD
+
+Phase 3 takes PulseShip from local Podman containers to a cloud-native deployment on **Red Hat OpenShift (Developer Sandbox)** with automated builds, health probes, and public HTTPS routing.
+
+### Live Route & Sanitized Manifests (`openshift/`)
+
+- **Public OpenShift Route:** <https://pulseship-crt-20236109-dev.apps.rm2.thpm.p1.openshiftapps.com>
+- **`openshift/configmap-and-secret-template.yaml`:** Non-secret `ConfigMap` (`pulseship-config`) and placeholder `Secret` template (`pulseship-secrets` for `MONGODB_URI` and `SESSION_SECRET`).
+- **`openshift/backend.yaml`:** FastAPI `Deployment` and `Service` on port `8000` (Python S2I image, Uvicorn startup, and `/health/live` readiness and liveness probes).
+- **`openshift/frontend.yaml`:** Non-root Nginx `Deployment` (`GID 0` on port `8080` with `/` probes), `Service` (`80 -> 8080`), and edge-terminated HTTPS `Route`.
+- **`openshift/pipeline.yaml`:** Parameterized Tekton `Pipeline` (`pulseship-deploy-pipeline`) that triggers `oc start-build`, waits for `oc rollout status`, and checks service health.
+
+### Deploying & Running the Pipeline (`oc` CLI)
+
+```bash
+# 1. Create ConfigMap and Secret with your real values (do not commit real secrets)
+oc create configmap pulseship-config \
+  --from-literal=MONGODB_DATABASE=PulseShip \
+  --from-literal=SESSION_HTTPS_ONLY=false \
+  --from-literal=SESSION_MAX_AGE=28800 \
+  --from-literal=PUBLIC_ORIGIN=[https://pulseship-crt-20236109-dev.apps.rm2.thpm.p1.openshiftapps.com](https://pulseship-crt-20236109-dev.apps.rm2.thpm.p1.openshiftapps.com)
+
+oc create secret generic pulseship-secrets \
+  --from-literal=MONGODB_URI="<YOUR_MONGODB_ATLAS_URI>" \
+  --from-literal=SESSION_SECRET="<YOUR_SESSION_SECRET>"
+
+# 2. Apply OpenShift manifests and Tekton Pipeline
+oc apply -f openshift/backend.yaml
+oc apply -f openshift/frontend.yaml
+oc apply -f openshift/pipeline.yaml
+
+# 3. Trigger a PipelineRun (example for backend)
+oc create -f - <<'EOF'
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: pulseship-backend-run-
+spec:
+  pipelineRef:
+    name: pulseship-deploy-pipeline
+  params:
+    - name: component
+      value: backend
+    - name: health-url
+      value: http://backend:8000/health/live
+EOF
+```
+
+### Key OpenShift & Operations Notes
+
+- **Non-Root Nginx Alignment:** `frontend/Containerfile` and `frontend/nginx.conf.template` run on port `8080` with `GID 0` permissions and `/tmp/nginx.pid` so OpenShift's restricted non-root UID runs without privilege escalation.
+- **In-Cluster AI Assistance:** **OpenClaw** in the Developer Sandbox assisted with inspecting Pod logs, verifying Route/port alignment, and validating manifests.

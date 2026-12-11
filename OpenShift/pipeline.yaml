@@ -1,0 +1,54 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: pulseship-deploy-pipeline
+  labels:
+    app.kubernetes.io/part-of: pulseship
+spec:
+  params:
+    - name: component
+      type: string
+      default: backend
+      description: Target component and BuildConfig/Deployment name (backend or frontend)
+    - name: health-url
+      type: string
+      default: http://backend:8000/health/live
+      description: In-cluster Service URL to verify after rollout
+  tasks:
+    - name: build-from-git
+      taskRef:
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: openshift-client
+          - name: namespace
+            value: openshift-pipelines
+      params:
+        - name: SCRIPT
+          value: |
+            set -e
+            echo "Starting OpenShift build for $(params.component)..."
+            oc start-build bc/$(params.component) --follow --wait
+    - name: rollout-and-verify
+      runAfter:
+        - build-from-git
+      taskRef:
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: openshift-client
+          - name: namespace
+            value: openshift-pipelines
+      params:
+        - name: SCRIPT
+          value: |
+            set -e
+            echo "Waiting for deployment/$(params.component) rollout..."
+            oc rollout status deployment/$(params.component) --timeout=180s
+            echo "Running health check against $(params.health-url)..."
+            curl -fsS "$(params.health-url)" > /dev/null
+            echo "Health check passed for $(params.component)!"
